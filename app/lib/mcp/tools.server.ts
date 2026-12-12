@@ -4,6 +4,7 @@ import {
   eachDayOfInterval,
   format,
   isWeekend,
+  startOfDay,
 } from "date-fns";
 import { and, asc, count, eq, gt, inArray, or } from "drizzle-orm";
 import { z } from "zod";
@@ -358,7 +359,8 @@ export function createDeskServer(caller: {
     },
     async ({ date, to, only_free, person }) => {
       let now = officeNow();
-      let picked = date ? fromIso(date) : defaultDay(now);
+      // Midnight, as dates read from YYYY-MM-DD are, so ranges compare days.
+      let picked = date ? fromIso(date) : startOfDay(defaultDay(now));
       if (!picked) return refuse(`${date} is not a real date.`);
 
       let days = [picked];

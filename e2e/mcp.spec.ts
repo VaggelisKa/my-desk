@@ -601,6 +601,25 @@ test.describe("tools", () => {
       desks.unclaimed.id,
     ]);
 
+    // Without date, the range starts today.
+    let { structuredContent: fromToday } = await callTool(
+      request,
+      token,
+      "list_desks",
+      { to: iso("tuesday"), only_free: true },
+    );
+    expect(fromToday.days.map((d: { date: string }) => d.date)).toEqual([
+      iso("monday"),
+      iso("tuesday"),
+    ]);
+    let { structuredContent: justToday } = await callTool(
+      request,
+      token,
+      "list_desks",
+      { to: iso("monday") },
+    );
+    expect(justToday.days).toHaveLength(1);
+
     // Weekends are skipped.
     let { structuredContent: across } = await callTool(
       request,
