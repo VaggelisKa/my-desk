@@ -341,7 +341,7 @@ export function createDeskServer(caller: {
           .max(MAX_TEXT)
           .optional()
           .describe(
-            "Only desks this person owns or booked: their first name, last name or part of 'First Last', any case. Admins can also pass an exact user ID.",
+            "Only desks this person owns or booked: their first name, last name or part of 'First Last', any case. With Admin actions allowed, an exact user ID works too.",
           ),
       }),
       outputSchema: z.object({

@@ -921,7 +921,7 @@ test.describe("admin tools", () => {
       desk_id: desks.unclaimed.id,
       dates: [iso("tuesday"), saturday],
     });
-    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toContain("cannot be booked");
     expect(await db.reservation(desks.unclaimed.id, "tuesday")).toBeUndefined();
 
     let booked = await callTool(request, token, "admin_book_for", {
@@ -936,9 +936,15 @@ test.describe("admin tools", () => {
       );
     }
 
-    // One change for several bookings, with what wasn't there named.
+    // One change for several bookings, with what wasn't there named, and
+    // the same booking named twice counted once.
     let cancelled = await callTool(request, token, "admin_cancel_booking", {
       bookings: [
+        {
+          desk_id: desks.unclaimed.id,
+          date: iso("tuesday"),
+          user_id: users.guest.id.toUpperCase(),
+        },
         {
           desk_id: desks.unclaimed.id,
           date: iso("tuesday"),
@@ -953,6 +959,7 @@ test.describe("admin tools", () => {
       ],
     });
     expect(cancelled.structuredContent.removed).toHaveLength(2);
+    expect(cancelled.structuredContent.message).toBe("Cancelled 2 of 3");
     expect(cancelled.structuredContent.not_found).toEqual([
       { desk_id: desks.bob.id, date: iso("tuesday"), user_id: users.bob.id },
     ]);
