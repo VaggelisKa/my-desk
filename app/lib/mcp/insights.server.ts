@@ -205,7 +205,7 @@ export function registerInsightTools(
         "What became of past bookings, per person: kept (the day came and the booking was still there) or cancelled (removed before or on the day), by weekday, with upcoming bookings and whether they have a weekly booking.",
         "MyDesk has no check-in, so a kept booking is the best sign someone came in. Use it to spot patterns: who cancels often or late, who books less than before, which weekdays people skip.",
         caller.admin
-          ? "As an Admin you can see everyone (leave user_id out) or one person (user_id from list_desks or admin_list_people)."
+          ? "As an Admin you can see everyone (leave user_id out) or one person (user_id from list_desks or admin_list_people). For everyone, people without any kept, cancelled, removed or upcoming booking are left out unless you pass include_inactive; inactive_omitted says how many."
           : "You can see your own history only.",
         "history_starts says from when bookings were recorded; earlier days have no history.",
       ].join(" "),
@@ -223,6 +223,12 @@ export function registerInsightTools(
                 .max(80)
                 .optional()
                 .describe("One person. Leave out for everyone."),
+              include_inactive: z
+                .boolean()
+                .optional()
+                .describe(
+                  "For everyone: also list people without any booking in the range or upcoming.",
+                ),
             }
           : {}),
       }),
@@ -233,6 +239,13 @@ export function registerInsightTools(
           .string()
           .nullable()
           .describe("The first day with recorded history, YYYY-MM-DD"),
+        inactive_omitted: z
+          .number()
+          .int()
+          .optional()
+          .describe(
+            "For everyone: people left out for having no bookings (see include_inactive)",
+          ),
         people: z.array(
           z.object({
             user_id: z.string().optional(),
@@ -508,13 +521,30 @@ export function registerInsightTools(
         })
         .sort((a, b) => a.name.localeCompare(b.name));
 
+      // Everyone's history is mostly people who weren't in, unless asked for.
+      let everyone = !only;
+      let shown =
+        everyone && !("include_inactive" in input && input.include_inactive)
+          ? summaries.filter(
+              (person) =>
+                person.kept +
+                  person.cancelled +
+                  person.removed_by_admin +
+                  person.upcoming >
+                0,
+            )
+          : summaries;
+
       return answer({
         from: format(range.start, "yyyy-MM-dd"),
         to: format(range.end, "yyyy-MM-dd"),
         history_starts: historyStarts
           ? format(new Date(historyStarts), "yyyy-MM-dd")
           : null,
-        people: summaries,
+        ...(everyone
+          ? { inactive_omitted: summaries.length - shown.length }
+          : {}),
+        people: shown,
         ...(only
           ? {
               bookings: rows.map((row) => {
