@@ -224,9 +224,7 @@ let done = { ok: true } as const;
 export type AddPersonErrors = NewPersonErrors & { deskId?: string };
 
 export type AdminActionData =
-  | typeof done
-  | { ok: false; errors: AddPersonErrors }
-  | null;
+  typeof done | { ok: false; errors: AddPersonErrors } | null;
 
 function field(formData: FormData, name: string) {
   let value = formData.get(name);
@@ -390,13 +388,56 @@ export async function cancelBookingOf(
 }
 
 /**
- * Books a desk for someone on a day (`dd.MM.yyyy`), with the same limits as
- * their own booking, except that any desk and today after 11:00 are open.
+ * Cancels every booking from today on of one desk, or of one person, on any
+ * desk. Bookings the Admin made for themselves stay theirs in the history.
+ */
+export async function clearBookings(
+  of: { deskId: number } | { userId: string },
+  adminId: string,
+): Promise<AdminOutcome> {
+  let where;
+  if ("deskId" in of) {
+    let desk = Number.isInteger(of.deskId)
+      ? await db.query.desks.findFirst({
+          where: eq(desks.id, of.deskId),
+          columns: { id: true },
+        })
+      : undefined;
+    if (!desk) return { ok: false, status: 404, message: "Desk not found" };
+    where = eq(reservations.deskId, desk.id);
+  } else {
+    let person = await db.query.users.findFirst({
+      where: eq(users.id, of.userId.trim().toLowerCase()),
+      columns: { id: true },
+    });
+    if (!person) return { ok: false, status: 404, message: "Person not found" };
+    where = eq(reservations.userId, person.id);
+  }
+
+  let deleted = await db.transaction(async (tx) => {
+    let removed = await tx
+      .delete(reservations)
+      .where(and(where, gte(reservations.dateTimestamp, todayStart())))
+      .returning(removedBooking);
+    await markRemovedByAdmin(
+      removed.filter((booking) => booking.userId !== adminId),
+      tx,
+    );
+    return removed;
+  });
+
+  return { ok: true, message: `Cleared ${plural(deleted.length, "booking")}` };
+}
+
+/**
+ * Books a desk for someone on days (`dd.MM.yyyy`), all or none, with the same
+ * limits as their own booking, except that any desk and today after 11:00
+ * are open.
  */
 export async function bookFor(
   userId: string,
   deskId: number,
-  date: string,
+  dates: string[],
 ): Promise<AdminOutcome> {
   if (!Number.isInteger(deskId)) {
     return { ok: false, status: 404, message: "Desk not found" };
@@ -419,7 +460,7 @@ export async function bookFor(
   }
 
   let name = capitalize(person.firstName);
-  let booked = await bookDays(person.id, desk.id, [date], {
+  let booked = await bookDays(person.id, desk.id, dates, {
     onBehalfOf: name,
   });
 
@@ -428,10 +469,10 @@ export async function bookFor(
     return { ok: false, status, message, description };
   }
 
-  let day = format(booked.days[0], "EEE d MMM");
+  let days = booked.days.map((day) => format(day, "EEE d MMM")).join(", ");
   return {
     ok: true,
-    message: `Booked ${deskName(desk)} for ${name} on ${day}`,
+    message: `Booked ${deskName(desk)} for ${name} on ${days}`,
   };
 }
 
@@ -536,7 +577,7 @@ export async function handleAdminAction(args: AuthArgs) {
         await bookFor(
           field(formData, "userId"),
           Number(field(formData, "deskId")),
-          field(formData, "date"),
+          [field(formData, "date")],
         ),
       );
 
@@ -551,7 +592,7 @@ export async function handleAdminAction(args: AuthArgs) {
         );
       }
 
-      let deleted = await deletePicked(picked, adminId);
+      let deleted = (await deletePicked(picked, adminId)).length;
 
       if (!deleted) {
         return dataWithError(
@@ -567,28 +608,17 @@ export async function handleAdminAction(args: AuthArgs) {
     }
 
     case "clear-desk":
-    case "clear-person": {
-      let where =
-        intent === "clear-desk"
-          ? eq(reservations.deskId, Number(field(formData, "deskId")))
-          : eq(reservations.userId, field(formData, "userId"));
+      return toToast(
+        await clearBookings(
+          { deskId: Number(field(formData, "deskId")) },
+          adminId,
+        ),
+      );
 
-      let deleted = await db.transaction(async (tx) => {
-        let removed = await tx
-          .delete(reservations)
-          .where(and(where, gte(reservations.dateTimestamp, todayStart())))
-          .returning(removedBooking);
-        await markRemovedByAdmin(
-          removed.filter((booking) => booking.userId !== adminId),
-          tx,
-        );
-        return removed;
-      });
-
-      return dataWithSuccess(done, {
-        message: `Cleared ${plural(deleted.length, "booking")}`,
-      });
-    }
+    case "clear-person":
+      return toToast(
+        await clearBookings({ userId: field(formData, "userId") }, adminId),
+      );
 
     case "stop-recurring": {
       let userId = field(formData, "userId");

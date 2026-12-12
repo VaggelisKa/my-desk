@@ -361,7 +361,7 @@ function anyOf(picked: Picked) {
 
 /**
  * Deletes the picked bookings, a chunk per statement, all in one transaction
- * (so all or none go). Returns how many there were.
+ * (so all or none go). Returns the ones that were there.
  */
 export async function deletePicked(
   picked: Picked,
@@ -384,7 +384,7 @@ export async function deletePicked(
         tx,
       );
     }
-    return removed.length;
+    return removed;
   });
 }
 
@@ -406,7 +406,7 @@ export async function removeBookings(userId: string, formData: FormData) {
   }
 
   // Only the person's own picks are left, so each deletes only their own.
-  let deleted = await deletePicked(picked);
+  let deleted = (await deletePicked(picked)).length;
 
   if (!deleted) {
     return dataWithError(

@@ -14,6 +14,9 @@ export let isoDate = z
   .regex(ISO_DATE, "Use YYYY-MM-DD")
   .describe("A date as YYYY-MM-DD");
 
+/** A desk's ID, as list_desks gives it. */
+export let deskId = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
+
 /** "2026-10-14" as the app's Date, or null when it is not a real date. */
 export function fromIso(value: string) {
   let date = parse(value, "yyyy-MM-dd", new Date());
