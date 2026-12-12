@@ -317,6 +317,7 @@ export function createDeskServer(caller: {
         "Every desk on a day: who owns it, who booked it, and whether you can book it (you_can_book applies all the rules for you). Use it for 'who is in on Friday', 'is my desk free' or 'find me a free desk today'.",
         `Pass to for several days at once (at most ${MAX_LIST_DAYS} weekdays; weekends are skipped): the answer is then a days list, one entry per weekday.`,
         "Pass person to see only the desks someone owns or booked, for example 'when is Anna in this week'.",
+        "Use only_free or person with to: every desk on ten days is a long answer.",
       ].join(" "),
       inputSchema: z.object({
         date: isoDate
@@ -340,7 +341,7 @@ export function createDeskServer(caller: {
           .max(MAX_TEXT)
           .optional()
           .describe(
-            "Only desks this person owns or booked: part of their name, any case.",
+            "Only desks this person owns or booked: their first name, last name or part of 'First Last', any case. Admins can also pass an exact user ID.",
           ),
       }),
       outputSchema: z.object({
@@ -367,7 +368,7 @@ export function createDeskServer(caller: {
         if (end < picked) {
           return refuse(`to (${to}) is before date (${day(picked).date}).`);
         }
-        // Ten weekdays never span more than 16 calendar days.
+        // Ten weekdays never span more than 19 calendar days.
         let tooLong = `Ask for at most ${MAX_LIST_DAYS} weekdays at a time.`;
         if (differenceInCalendarDays(end, picked) > 20) return refuse(tooLong);
         days = eachDayOfInterval({ start: picked, end }).filter(
@@ -855,7 +856,16 @@ function registerAdminTools(
       asAdmin(caller, "admin_cancel_booking", input, async () => {
         let key = (booking: { deskId: number; date: string; userId: string }) =>
           `${booking.deskId}@${booking.date}@${booking.userId}`;
-        let asked = input.bookings.map((booking) => {
+        // Each booking once, so the counts below add up.
+        let unique = [
+          ...new Map(
+            input.bookings.map((booking) => [
+              `${booking.desk_id}@${booking.date}@${booking.user_id.trim().toLowerCase()}`,
+              booking,
+            ]),
+          ).values(),
+        ];
+        let asked = unique.map((booking) => {
           let date = fromIso(booking.date);
           return {
             booking,
@@ -891,7 +901,7 @@ function registerAdminTools(
           return { ok: false, message: "None found", result: refuse(message) };
         }
 
-        let message = `Cancelled ${removed.length} of ${input.bookings.length}`;
+        let message = `Cancelled ${removed.length} of ${unique.length}`;
         return {
           ok: true,
           message,

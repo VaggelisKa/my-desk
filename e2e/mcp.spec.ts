@@ -623,18 +623,22 @@ test.describe("tools", () => {
     );
     expect(byId.desks).toEqual([]);
 
-    for (let range of [
-      { date: iso("tuesday"), to: iso("monday") },
-      {
-        date: iso("monday"),
-        to: format(
-          addDays(bookingDay("monday").dateTimestamp, 14),
-          "yyyy-MM-dd",
-        ),
-      },
-    ]) {
+    for (let [range, why] of [
+      [{ date: iso("tuesday"), to: iso("monday") }, "is before date"],
+      [
+        {
+          date: iso("monday"),
+          to: format(
+            addDays(bookingDay("monday").dateTimestamp, 14),
+            "yyyy-MM-dd",
+          ),
+        },
+        "at most 10 weekdays",
+      ],
+    ] as const) {
       let refused = await callTool(request, token, "list_desks", range);
       expect(refused.isError).toBe(true);
+      expect(refused.content[0].text).toContain(why);
     }
   });
 
@@ -786,6 +790,40 @@ test.describe("admin tools", () => {
     });
     expect(moved.isError).toBe(true);
     expect((await db.desk(desks.bob.id))?.userId).toBe(users.bob.id);
+
+    await db.addReservation({
+      user: "bob",
+      deskId: desks.bob.id,
+      day: "tuesday",
+    });
+    for (let [tool, args] of [
+      [
+        "admin_book_for",
+        {
+          user_id: users.bob.id,
+          desk_id: desks.bob.id,
+          dates: [iso("wednesday")],
+        },
+      ],
+      [
+        "admin_cancel_booking",
+        {
+          bookings: [
+            {
+              desk_id: desks.bob.id,
+              date: iso("tuesday"),
+              user_id: users.bob.id,
+            },
+          ],
+        },
+      ],
+      ["admin_clear_bookings", { user_id: users.bob.id }],
+    ] as const) {
+      let result = await callTool(request, token, tool, args);
+      expect(result.content[0].text).toContain("not an Admin");
+    }
+    expect(await db.reservation(desks.bob.id, "tuesday")).toBeTruthy();
+    expect(await db.reservation(desks.bob.id, "wednesday")).toBeUndefined();
   });
 
   test("move desks and cancel someone's booking, as the Admin tab does", async ({
@@ -873,6 +911,19 @@ test.describe("admin tools", () => {
   }) => {
     let token = await db.addMcpToken("admin", "desks admin");
 
+    // All or none: a Saturday among the days books none of them.
+    let saturday = format(
+      addDays(bookingDay("friday").dateTimestamp, 1),
+      "yyyy-MM-dd",
+    );
+    let refused = await callTool(request, token, "admin_book_for", {
+      user_id: users.guest.id,
+      desk_id: desks.unclaimed.id,
+      dates: [iso("tuesday"), saturday],
+    });
+    expect(refused.isError).toBe(true);
+    expect(await db.reservation(desks.unclaimed.id, "tuesday")).toBeUndefined();
+
     let booked = await callTool(request, token, "admin_book_for", {
       user_id: users.guest.id,
       desk_id: desks.unclaimed.id,
@@ -916,6 +967,12 @@ test.describe("admin tools", () => {
     for (let day of ["tuesday", "wednesday"] as const) {
       await db.addReservation({ user: "bob", deskId: desks.bob.id, day });
     }
+    // The Admin's own booking on Bob's desk stays theirs in the history.
+    await db.addReservation({
+      user: "admin",
+      deskId: desks.bob.id,
+      day: "thursday",
+    });
     await db.addReservation({
       user: "alice",
       deskId: desks.alice.id,
@@ -928,11 +985,18 @@ test.describe("admin tools", () => {
     let desk = await callTool(request, token, "admin_clear_bookings", {
       desk_id: desks.bob.id,
     });
-    expect(desk.structuredContent.message).toBe("Cleared 2 bookings");
+    expect(desk.structuredContent.message).toBe("Cleared 3 bookings");
     expect(await db.reservation(desks.bob.id, "tuesday")).toBeUndefined();
+    expect((await db.history("bob")).map((row) => row.removedByAdmin)).toEqual([
+      true,
+      true,
+    ]);
+    expect(
+      (await db.history("admin")).map((row) => row.removedByAdmin),
+    ).toEqual([false]);
 
     let person = await callTool(request, token, "admin_clear_bookings", {
-      user_id: users.alice.id,
+      user_id: users.alice.id.toUpperCase(),
     });
     expect(person.structuredContent.message).toBe("Cleared 1 booking");
     expect(await db.reservation(desks.alice.id, "thursday")).toBeUndefined();
@@ -944,6 +1008,7 @@ test.describe("admin tools", () => {
 
     let log = await db.mcpAuditLog("admin");
     expect(log.map((entry) => [entry.tool, entry.ok])).toEqual([
+      ["admin_book_for", false],
       ["admin_book_for", true],
       ["admin_cancel_booking", true],
       ["admin_cancel_booking", false],
